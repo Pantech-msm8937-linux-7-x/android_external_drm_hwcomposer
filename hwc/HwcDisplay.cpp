@@ -18,6 +18,7 @@
 
 #include "HwcDisplay.h"
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstdint>
 #include <sstream>
@@ -1261,6 +1262,17 @@ size_t HwcDisplay::GetNumAvailablePlanes() const {
 
 std::shared_ptr<BindingOwner<DrmPlane>> HwcDisplay::GetCursorPlane() const {
   return pipeline_->GetUsablePlanes().second;
+}
+
+bool HwcDisplay::AnyPlaneTakesLayer(const HwcLayer *layer) const {
+  const auto &layer_data = layer->GetLayerData();
+  if (!layer_data.bi)
+    return true;
+
+  auto planes = pipeline_->GetUsablePlanes().first;
+  return std::any_of(planes.begin(), planes.end(), [&](const auto &plane) {
+    return plane->Get()->IsValidForLayer(&layer_data);
+  });
 }
 
 bool HwcDisplay::CtmByGpu() const {
