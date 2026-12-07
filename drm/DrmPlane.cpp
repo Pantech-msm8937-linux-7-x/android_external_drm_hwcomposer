@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cinttypes>
+#include <cmath>
 #include <cstdint>
 
 #include "DrmDevice.h"
@@ -28,6 +29,35 @@
 #include "utils/log.h"
 
 namespace android {
+
+namespace {
+// The chroma planes of a subsampled YUV buffer hold one sample for two luma
+// samples, so a source crop that starts or ends on an odd luma sample cuts a
+// chroma sample in half. The MDP of Qualcomm cannot fetch that: the frame
+// never completes and the panel shows garbage. Snap the crop to even samples.
+void AlignYuvSourceCrop(hwc_frect_t &src, const BufferInfo &buffer_info) {
+  switch (buffer_info.format) {
+    case DRM_FORMAT_NV12:
+    case DRM_FORMAT_NV21:
+    case DRM_FORMAT_YUV420:
+    case DRM_FORMAT_YVU420:
+    case DRM_FORMAT_P010:
+      break;
+    default:
+      return;
+  }
+
+  const int left = static_cast<int>(src.left) & ~1;
+  const int top = static_cast<int>(src.top) & ~1;
+  const int right = static_cast<int>(std::lround(src.right)) & ~1;
+  const int bottom = static_cast<int>(std::lround(src.bottom)) & ~1;
+
+  src.left = static_cast<float>(left);
+  src.top = static_cast<float>(top);
+  src.right = static_cast<float>(std::max(right, left + 2));
+  src.bottom = static_cast<float>(std::max(bottom, top + 2));
+}
+}  // namespace
 
 auto DrmPlane::CreateInstance(DrmDevice &dev, uint32_t plane_id)
     -> std::unique_ptr<DrmPlane> {
@@ -266,7 +296,9 @@ auto DrmPlane::AtomicSetState(drmModeAtomicReq &pset, LayerData &layer,
   }
 
   auto &disp = layer.pi.display_frame;
-  auto &src = layer.pi.source_crop;
+  // A copy: the crop of the layer stays as SurfaceFlinger set it
+  hwc_frect_t src = layer.pi.source_crop;
+  AlignYuvSourceCrop(src, *layer.bi);
   if (!crtc_property_.AtomicSet(pset, crtc_id) ||
       !fb_property_.AtomicSet(pset, layer.fb->GetFbId()) ||
       !crtc_x_property_.AtomicSet(pset, disp.left) ||
